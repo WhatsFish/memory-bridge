@@ -1,0 +1,47 @@
+{
+  "name": "memory-bridge",
+  "version": "0.1.0",
+  "description": "Browse, prune, and transplant local coding-agent memory between Claude Code and GitHub Copilot CLI.",
+  "type": "module",
+  "bin": {
+    "memory-bridge": "dist/cli.js",
+    "mbr": "dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "npm run build:web && npm run build:server",
+    "build:server": "tsup",
+    "build:web": "vite build",
+    "dev:web": "vite",
+    "dev:server": "tsx watch src/cli.ts serve --no-open",
+    "serve": "node dist/cli.js serve",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p web/tsconfig.json",
+    "start": "node dist/cli.js"
+  },
+  "dependencies": {
+    "commander": "^12.1.0",
+    "express": "^4.21.1",
+    "gray-matter": "^4.0.3"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.10.1",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "autoprefixer": "^10.4.20",
+    "postcss": "^8.4.49",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "tailwindcss": "^3.4.15",
+    "tsup": "^8.3.5",
+    "tsx": "^4.19.2",
+    "typescript": "5.6.3",
+    "vite": "^5.4.11"
+  }
+}
