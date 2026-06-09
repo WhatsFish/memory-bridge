@@ -115,9 +115,22 @@ export function applyMigration(
   if (plan.diffs.length === 0) {
     return { applied: false, entries: plan.entries, diffs: plan.diffs, backups, changelog, error: "Nothing to write." };
   }
+  // Only touch files whose content actually changes — a re-import of unchanged
+  // memory must not create a backup or rewrite the file.
+  const changed = plan.diffs.filter((d) => d.before !== d.after);
+  if (changed.length === 0) {
+    return {
+      applied: true,
+      entries: plan.entries,
+      diffs: plan.diffs,
+      backups,
+      changelog: ["No changes needed — target is already up to date."],
+      error: null,
+    };
+  }
 
   try {
-    for (const diff of plan.diffs) {
+    for (const diff of changed) {
       const existed = fileExists(diff.path);
       if (existed) {
         const entry = trash.backup(diff.path, { title: path.basename(diff.path), agent: plan.target.agent });
@@ -126,7 +139,7 @@ export function applyMigration(
         created.push(diff.path);
       }
     }
-    for (const diff of plan.diffs) {
+    for (const diff of changed) {
       ensureDir(path.dirname(diff.path));
       const content = diff.after.endsWith("\n") ? diff.after : diff.after + "\n";
       fs.writeFileSync(diff.path, content);

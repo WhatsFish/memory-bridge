@@ -17,25 +17,35 @@ export function encodeProjectPath(absPath: string): string {
 }
 
 export function decodeProjectDir(dirName: string, cfg: MbConfig): { path: string; label: string; exact: boolean } {
-  const candidates = uniq([cfg.home, ...listSubdirs(cfg.home), path.join(cfg.home, "src"), ...cfg.scanRoots]);
+  // Exact match against real, on-disk roots (home, its subdirs, scan roots and their
+  // immediate subdirs) — the encoded form is unique per path, so a forward match is exact.
+  const candidates = uniq([
+    cfg.home,
+    ...listSubdirs(cfg.home),
+    path.join(cfg.home, "src"),
+    ...cfg.scanRoots,
+    ...cfg.scanRoots.flatMap(listSubdirs),
+  ]);
   for (const c of candidates) {
     if (encodeProjectPath(c) === dirName) {
       return { path: c, label: projectLabel(c, cfg.home), exact: true };
     }
   }
   const walked = decodeByFs(dirName);
-  if (walked && fileExists(walked)) {
-    return { path: walked, label: projectLabel(walked, cfg.home), exact: true };
+  if (walked && fileExists(walked.path)) {
+    // exact only when the filesystem walk never had to guess between "/" and "-"
+    return { path: walked.path, label: projectLabel(walked.path, cfg.home), exact: !walked.ambiguous };
   }
   const naive = naiveDecode(dirName);
   return { path: naive, label: projectLabel(naive, cfg.home), exact: false };
 }
 
-function decodeByFs(dirName: string): string | null {
+function decodeByFs(dirName: string): { path: string; ambiguous: boolean } | null {
   if (!dirName.startsWith("-")) return null;
   const tokens = dirName.slice(1).split("-");
   if (tokens.length === 0) return null;
   let cur = "/" + tokens[0];
+  let ambiguous = false;
   for (let i = 1; i < tokens.length; i++) {
     const tok = tokens[i]!;
     const sep = cur + "/" + tok;
@@ -44,10 +54,12 @@ function decodeByFs(dirName: string): string | null {
     const joinOk = fileExists(join);
     if (sepOk && !joinOk) cur = sep;
     else if (joinOk && !sepOk) cur = join;
-    else if (sepOk) cur = sep; // both exist: prefer a real subdirectory boundary
-    else cur = sep; // neither exists yet (deeper path): assume separator
+    else if (sepOk && joinOk) {
+      cur = sep; // both exist: prefer a real subdirectory boundary, but flag the guess
+      ambiguous = true;
+    } else cur = sep; // neither exists yet (deeper path): assume separator
   }
-  return cur;
+  return { path: cur, ambiguous };
 }
 
 function naiveDecode(dirName: string): string {

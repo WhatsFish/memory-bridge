@@ -118,3 +118,6 @@ export function whichSync(name: string): string | null {
 
 export const nowIso = (): string => new Date().toISOString();
 
+/** Files larger than this are skipped during scans (a memory/instruction file this big is pathological). */
+export const MAX_MEMORY_BYTES = 2 * 1024 * 1024;
+

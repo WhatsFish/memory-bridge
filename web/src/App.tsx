@@ -99,8 +99,16 @@ function AppInner() {
     try {
       const r = await api.getMemories({});
       setAllItems(r.items);
+      // Prune selection to ids that still exist, so the count + Migrate gating never
+      // lie about items that were deleted/migrated away. Only when we have a reliable
+      // full list — on a failed (best-effort) fetch we keep the selection as-is.
+      const live = new Set(r.items.map((i) => i.id));
+      setSelected((prev) => {
+        const next = new Set([...prev].filter((id) => live.has(id)));
+        return next.size === prev.size ? prev : next;
+      });
     } catch {
-      /* facets are best-effort */
+      /* facets are best-effort; keep selection and existing facets */
     }
   }, []);
   useEffect(() => {
@@ -119,9 +127,18 @@ function AppInner() {
     return [...set].sort((a, b) => a.localeCompare(b));
   }, [allItems]);
 
+  // Resolve selected items from BOTH the full list and the current view, so a
+  // selection is migratable even if the best-effort full-list fetch failed.
+  const itemsById = useMemo(() => {
+    const m = new Map<string, MemoryItem>();
+    for (const it of allItems) m.set(it.id, it);
+    for (const it of items) m.set(it.id, it);
+    return m;
+  }, [allItems, items]);
+
   const selectedItems = useMemo(
-    () => allItems.filter((i) => selected.has(i.id)),
-    [allItems, selected],
+    () => [...selected].map((id) => itemsById.get(id)).filter((x): x is MemoryItem => Boolean(x)),
+    [itemsById, selected],
   );
 
   const toggleSelect = useCallback((id: string) => {

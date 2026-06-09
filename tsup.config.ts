@@ -12,5 +12,5 @@ export default defineConfig({
   dts: false,
   banner: { js: "#!/usr/bin/env node" },
   // Keep runtime deps external; they live in node_modules next to dist/.
-  external: ["express", "commander", "gray-matter"],
+  external: ["express", "commander", "gray-matter", "js-yaml"],
 });

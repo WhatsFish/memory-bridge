@@ -23,18 +23,27 @@ export class Trash {
 
   list(): TrashEntry[] {
     const raw = readFileSafe(this.manifestPath);
-    if (!raw) return [];
+    if (raw === null || raw.trim() === "") return [];
+    let arr: TrashEntry[];
     try {
-      const arr = JSON.parse(raw) as TrashEntry[];
-      return [...arr].sort((a, b) => b.deletedAt.localeCompare(a.deletedAt));
+      arr = JSON.parse(raw) as TrashEntry[];
     } catch {
-      return [];
+      // A non-empty but unparseable manifest must NOT silently become [] — the next
+      // write would then discard every real trash/backup entry. Fail loudly instead.
+      throw new Error(
+        `Trash manifest is corrupt: ${this.manifestPath}. Move it aside (the backed-up files in ${this.dir}/files are intact) before deleting or migrating again.`,
+      );
     }
+    return [...arr].sort((a, b) => b.deletedAt.localeCompare(a.deletedAt));
   }
 
   private write(entries: TrashEntry[]): void {
     ensureDir(this.dir);
-    fs.writeFileSync(this.manifestPath, JSON.stringify(entries, null, 2));
+    // Atomic: write to a temp file then rename, so an interrupted write can never
+    // leave a half-written (corrupt) manifest.json.
+    const tmp = `${this.manifestPath}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(entries, null, 2));
+    fs.renameSync(tmp, this.manifestPath);
   }
 
   private add(entry: TrashEntry): void {
@@ -57,7 +66,6 @@ export class Trash {
   ): TrashEntry {
     const trashedPath = this.freshPath(originalPath);
     fs.copyFileSync(originalPath, trashedPath);
-    fs.rmSync(originalPath, { force: true });
     const entry: TrashEntry = {
       id: randomUUID(),
       originalPath,
@@ -69,7 +77,20 @@ export class Trash {
       deletedAt: new Date().toISOString(),
       indexEntry: info.indexEntry ?? null,
     };
-    this.add(entry);
+    // Record the restore entry durably BEFORE removing the original. If the manifest
+    // write fails (corrupt manifest, disk full), clean up the copy and leave the
+    // original untouched — nothing is lost.
+    try {
+      this.add(entry);
+    } catch (err) {
+      try {
+        fs.rmSync(trashedPath, { force: true });
+      } catch {
+        /* best effort */
+      }
+      throw err;
+    }
+    fs.rmSync(originalPath, { force: true });
     return entry;
   }
 
@@ -94,13 +115,18 @@ export class Trash {
   }
 
   /** Restore a trashed file back to its original location (and re-add its index line, if any). */
-  restore(id: string): { ok: boolean; message: string } {
-    const entries = this.list();
-    const entry = entries.find((e) => e.id === id);
-    if (!entry) return { ok: false, message: "Trash entry not found." };
-    if (!fs.existsSync(entry.trashedPath)) return { ok: false, message: "Backed-up file is missing." };
+  restore(id: string): { ok: boolean; code: "ok" | "not-found" | "missing" | "exists"; message: string } {
+    const entry = this.list().find((e) => e.id === id);
+    if (!entry) return { ok: false, code: "not-found", message: "Trash entry not found." };
+    if (!fs.existsSync(entry.trashedPath)) return { ok: false, code: "missing", message: "Backed-up file is missing." };
     if (fs.existsSync(entry.originalPath)) {
-      return { ok: false, message: `A file already exists at ${entry.originalPath}; not overwriting.` };
+      if (entry.reason === "pre-write-backup") {
+        // Undo a migration: preserve the current (post-migration) version as its own
+        // restorable backup first, then overwrite with the pre-write content.
+        this.backup(entry.originalPath, { title: `${path.basename(entry.originalPath)} (pre-undo)`, agent: entry.agent });
+      } else {
+        return { ok: false, code: "exists", message: `A file already exists at ${entry.originalPath}; not overwriting.` };
+      }
     }
     ensureDir(path.dirname(entry.originalPath));
     fs.copyFileSync(entry.trashedPath, entry.originalPath);
@@ -109,19 +135,21 @@ export class Trash {
       const file = path.basename(entry.originalPath);
       fs.writeFileSync(entry.indexEntry.memoryMdPath, addMemoryIndexLine(cur, file, entry.indexEntry.line));
     }
+    // Persist the manifest drop (re-listing so any backup() above is preserved) and
+    // only then remove the trashed copy, so a mid-restore failure stays recoverable.
+    this.write(this.list().filter((e) => e.id !== id));
     fs.rmSync(entry.trashedPath, { force: true });
-    this.write(entries.filter((e) => e.id !== id));
-    return { ok: true, message: `Restored to ${entry.originalPath}` };
+    return { ok: true, code: "ok", message: `Restored to ${entry.originalPath}` };
   }
 
   /** Permanently remove a trashed file + its manifest entry. */
-  purge(id: string): { ok: boolean; message: string } {
+  purge(id: string): { ok: boolean; code: "ok" | "not-found"; message: string } {
     const entries = this.list();
     const entry = entries.find((e) => e.id === id);
-    if (!entry) return { ok: false, message: "Trash entry not found." };
+    if (!entry) return { ok: false, code: "not-found", message: "Trash entry not found." };
     fs.rmSync(entry.trashedPath, { force: true });
     this.write(entries.filter((e) => e.id !== id));
-    return { ok: true, message: "Purged." };
+    return { ok: true, code: "ok", message: "Purged." };
   }
 
   /** Roll back a set of pre-write backups (used when a migration apply fails midway). */

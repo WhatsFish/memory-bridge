@@ -53,8 +53,19 @@ export function createApiRouter(cfg: MbConfig): Router {
   router.get(
     "/memories",
     wrap((req, res) => {
+      const q = req.query as Record<string, unknown>;
+      const query = {
+        agent: oneStr(q.agent),
+        kind: oneStr(q.kind),
+        scope: oneStr(q.scope),
+        type: oneStr(q.type),
+        project: oneStr(q.project),
+        format: oneStr(q.format),
+        imported: oneStr(q.imported),
+        q: oneStr(q.q),
+      };
       const items = scanAll(cfg);
-      const filtered = queryItems(items, req.query as Record<string, string>);
+      const filtered = queryItems(items, query);
       res.json({ items: filtered, total: filtered.length, grandTotal: items.length });
     }),
   );
@@ -129,7 +140,8 @@ export function createApiRouter(cfg: MbConfig): Router {
     "/trash/:id/restore",
     wrap((req, res) => {
       const result = trash.restore(String(req.params.id));
-      res.status(result.ok ? 200 : 409).json(result);
+      const status = result.ok ? 200 : result.code === "not-found" ? 404 : result.code === "exists" ? 409 : 410;
+      res.status(status).json(result);
     }),
   );
 
@@ -142,6 +154,12 @@ export function createApiRouter(cfg: MbConfig): Router {
   );
 
   return router;
+}
+
+/** Coerce a possibly-array/duplicated query param to a single string (Express may parse `?q=a&q=b` as an array). */
+function oneStr(v: unknown): string | undefined {
+  if (Array.isArray(v)) return oneStr(v[v.length - 1]);
+  return typeof v === "string" ? v : undefined;
 }
 
 // expose for cli usage

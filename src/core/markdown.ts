@@ -1,4 +1,5 @@
 import matter from "gray-matter";
+import yaml from "js-yaml";
 
 // --- frontmatter ----------------------------------------------------------
 
@@ -22,12 +23,19 @@ export function parseFrontmatter(raw: string): ParsedDoc {
   }
 }
 
-/** Serialize body + ordered frontmatter back to a full file string. */
+/**
+ * Serialize body + ordered frontmatter back to a full file string.
+ *
+ * We assemble the document manually with js-yaml instead of `matter.stringify`,
+ * because matter.stringify re-parses the body for frontmatter — so a body that
+ * itself begins with `---` would be silently swallowed (or throw a YAMLException).
+ * Concatenating avoids touching the body entirely.
+ */
 export function serializeFrontmatter(data: Record<string, unknown>, content: string): string {
   const body = content.endsWith("\n") ? content : content + "\n";
   if (!data || Object.keys(data).length === 0) return body;
-  // gray-matter preserves object key insertion order via js-yaml.
-  return matter.stringify(body, data);
+  const fm = yaml.dump(data, { lineWidth: -1, noRefs: true }); // preserves key insertion order
+  return `---\n${fm}---\n${body}`;
 }
 
 // --- MEMORY.md index ------------------------------------------------------
@@ -111,6 +119,24 @@ export function renderManagedBlock(id: string, meta: Record<string, string>, con
   return `${open}\n${content.replace(/\s*$/, "")}\n${close}`;
 }
 
+function parseMeta(metaStr: string): Record<string, string> {
+  const meta: Record<string, string> = {};
+  for (const pair of metaStr.trim().split(/\s+/)) {
+    const eq = pair.indexOf("=");
+    if (eq > 0) meta[pair.slice(0, eq)] = pair.slice(eq + 1);
+  }
+  return meta;
+}
+
+/** Extract a single managed block's inner content + meta by id, if present. */
+function extractBlock(text: string, id: string): { content: string; meta: Record<string, string> } | null {
+  const open = `<!--\\s*memory-bridge:item\\s+id=${escapeRe(id)}\\b([^>]*)-->`;
+  const close = `<!--\\s*/memory-bridge:item\\s+id=${escapeRe(id)}\\s*-->`;
+  const m = text.match(new RegExp(`${open}\\r?\\n([\\s\\S]*?)\\r?\\n?${close}`));
+  if (!m) return null;
+  return { meta: parseMeta(m[1] ?? ""), content: (m[2] ?? "").trim() };
+}
+
 /** Insert (or replace if already present) a managed block by id. Returns new file text. */
 export function upsertManagedBlock(
   fileText: string | null,
@@ -118,14 +144,19 @@ export function upsertManagedBlock(
   meta: Record<string, string>,
   content: string,
 ): string {
-  const block = renderManagedBlock(id, meta, content);
   const existing = fileText ?? "";
-  if (blockRegex(id).test(existing)) {
-    return existing.replace(blockRegex(id), block);
+  const found = extractBlock(existing, id);
+  if (found) {
+    // Idempotent: when content and provenance are unchanged, leave the block (and
+    // its original `at` timestamp) intact so a re-import produces no spurious diff.
+    if (found.content === content.trim() && found.meta.from === meta.from) {
+      return existing;
+    }
+    return existing.replace(blockRegex(id), renderManagedBlock(id, meta, content));
   }
   const base = existing.replace(/\s*$/, "");
   const sep = base ? "\n\n" : "";
-  return (base ? base : "") + sep + block + "\n";
+  return base + sep + renderManagedBlock(id, meta, content) + "\n";
 }
 
 export function removeManagedBlock(fileText: string, id: string): { text: string; removed: boolean } {

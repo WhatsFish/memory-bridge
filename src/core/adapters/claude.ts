@@ -18,6 +18,7 @@ import {
   firstMeaningfulLine,
   listSubdirs,
   makeId,
+  MAX_MEMORY_BYTES,
   nowIso,
   readFileSafe,
   sha1short,
@@ -63,20 +64,33 @@ export const claudeAdapter: Adapter = {
     }
     const memoryMd = path.join(path.dirname(item.sourcePath), "MEMORY.md");
     let indexEntry: TrashEntry["indexEntry"] = null;
+    let trimmedIndex: string | null = null;
     const idxText = readFileSafe(memoryMd);
     if (idxText !== null) {
       const { text, removed } = removeMemoryIndexLine(idxText, path.basename(item.sourcePath));
       if (removed) {
-        fs.writeFileSync(memoryMd, text.endsWith("\n") ? text : text + "\n");
         indexEntry = { memoryMdPath: memoryMd, line: removed };
+        trimmedIndex = text.endsWith("\n") ? text : text + "\n";
       }
     }
-    return trash.trashFile(item.sourcePath, {
+    // Trash the file first: this durably records the restore entry (including the
+    // index line) BEFORE we mutate MEMORY.md, so a failure can never leave the index
+    // edit committed with no way to undo it.
+    const entry = trash.trashFile(item.sourcePath, {
       itemId: item.id,
       title: item.title,
       agent: "claude-code",
       indexEntry,
     });
+    if (trimmedIndex !== null) {
+      try {
+        fs.writeFileSync(memoryMd, trimmedIndex);
+      } catch (err) {
+        trash.restore(entry.id); // roll the delete back so file + index stay consistent
+        throw err;
+      }
+    }
+    return entry;
   },
 
   importTargets(cfg): ImportTarget[] {
@@ -200,10 +214,11 @@ function scanAtomic(cfg: MbConfig): MemoryItem[] {
     }
     for (const f of files) {
       const abs = path.join(memDir, f);
+      const st = statSafe(abs);
+      if (st && st.size > MAX_MEMORY_BYTES) continue;
       const raw = readFileSafe(abs);
       if (raw === null) continue;
       const { data, content } = parseFrontmatter(raw);
-      const st = statSafe(abs);
       const title = str(data.name) || firstHeading(content) || f.replace(/\.md$/, "");
       out.push({
         id: makeId("claude-code", abs),
@@ -239,9 +254,10 @@ function scanInstructions(cfg: MbConfig): MemoryItem[] {
   const pushDoc = (abs: string, scope: "user" | "project", project: string | null, projectPath: string | null) => {
     if (seen.has(abs) || !fileExists(abs)) return;
     seen.add(abs);
+    const st = statSafe(abs);
+    if (st && st.size > MAX_MEMORY_BYTES) return;
     const raw = readFileSafe(abs);
     if (raw === null) return;
-    const st = statSafe(abs);
     const rel = projectPath ? path.relative(projectPath, abs) : path.basename(abs);
     out.push({
       id: makeId("claude-code", abs),

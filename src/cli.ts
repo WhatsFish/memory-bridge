@@ -71,7 +71,7 @@ program
   .option("--json", "output JSON")
   .action((opts) => {
     const cfg = resolveConfig();
-    const items = queryItems(scanAll(cfg), opts);
+    const items = queryItems(scanAll(cfg), { ...opts, q: opts.query });
     if (opts.json) {
       console.log(JSON.stringify(items, null, 2));
       return;

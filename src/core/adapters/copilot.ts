@@ -8,6 +8,7 @@ import {
   fileExists,
   firstMeaningfulLine,
   makeId,
+  MAX_MEMORY_BYTES,
   nowIso,
   readFileSafe,
   sha1short,
@@ -52,9 +53,10 @@ export const copilotAdapter: Adapter = {
     ) => {
       if (seen.has(abs) || !fileExists(abs)) return;
       seen.add(abs);
+      const st = statSafe(abs);
+      if (st && st.size > MAX_MEMORY_BYTES) return;
       const raw = readFileSafe(abs);
       if (raw === null) return;
-      const st = statSafe(abs);
       const rel = projectPath ? path.relative(projectPath, abs) : path.basename(abs);
       out.push({
         id: makeId("copilot-cli", abs),

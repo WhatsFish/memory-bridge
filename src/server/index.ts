@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import express from "express";
+import express, { type ErrorRequestHandler } from "express";
 import type { MbConfig } from "../core/types.js";
 import { createApiRouter } from "./api.js";
 import { VERSION } from "../version.js";
@@ -13,6 +13,7 @@ export interface RunningServer {
 
 export function startServer(cfg: MbConfig): Promise<RunningServer> {
   const app = express();
+  app.set("query parser", "simple"); // avoid bracket-nesting parser quirks on /api/memories
   app.use(express.json({ limit: "8mb" }));
   app.use("/api", createApiRouter(cfg));
 
@@ -29,6 +30,20 @@ export function startServer(cfg: MbConfig): Promise<RunningServer> {
       res.type("html").send(fallbackHtml(cfg));
     });
   }
+
+  // Terminal error handler: turn body-parser failures (malformed JSON, payload too
+  // large) into clean JSON instead of leaking an HTML stack trace.
+  const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
+    const status = typeof err?.status === "number" ? err.status : typeof err?.statusCode === "number" ? err.statusCode : 500;
+    const message =
+      err?.type === "entity.too.large"
+        ? "Request body too large."
+        : status === 400
+          ? "Invalid request body."
+          : "Internal server error.";
+    res.status(status >= 400 && status < 600 ? status : 500).json({ error: message });
+  };
+  app.use(errorHandler);
 
   return new Promise((resolve, reject) => {
     const server = app.listen(cfg.port, cfg.host, () => {

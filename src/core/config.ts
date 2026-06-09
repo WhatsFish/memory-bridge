@@ -37,6 +37,9 @@ export function resolveConfig(overrides: ConfigOverrides = {}): MbConfig {
   const dataDir = overrides.dataDir ?? env.MEMORY_BRIDGE_DATA_DIR ?? path.join(home, ".local", "share", "memory-bridge");
 
   const port = overrides.port ?? (env.MEMORY_BRIDGE_PORT ? Number(env.MEMORY_BRIDGE_PORT) : DEFAULT_PORT);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error(`Invalid port: ${String(port)} (expected an integer between 1 and 65535).`);
+  }
   const host = overrides.host ?? env.MEMORY_BRIDGE_HOST ?? "127.0.0.1";
 
   const scanRoots = resolveScanRoots(home, overrides.scanRoots);
