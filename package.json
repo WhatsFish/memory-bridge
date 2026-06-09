@@ -24,9 +24,12 @@
     "start": "node dist/cli.js"
   },
   "dependencies": {
+    "@types/dompurify": "^3.0.5",
     "commander": "^12.1.0",
+    "dompurify": "^3.4.8",
     "express": "^4.21.1",
-    "gray-matter": "^4.0.3"
+    "gray-matter": "^4.0.3",
+    "marked": "^18.0.5"
   },
   "devDependencies": {
     "@types/express": "^4.17.21",
